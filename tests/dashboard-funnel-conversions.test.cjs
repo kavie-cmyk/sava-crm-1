@@ -518,6 +518,7 @@ test('UI chuyển đổi: khối hiện bảng theo trạng thái (chỉ số đ
   assert.ok(!segNoDonut.includes('%'), 'ngoài donut, khối chuyển đổi TUYỆT ĐỐI không có % ở bất kỳ dạng nào');
   assert.ok(seg.includes('Nhật ký hệ thống đầy đủ từ 31-10-2026'), 'chú thích nguồn + mốc nhật ký đầy đủ');
   assert.ok(seg.includes('không có sự kiện chuyển trạng thái thì không được đếm'), 'chú thích thao tác ngoài app không có sự kiện thì không đếm');
+  assert.ok(seg.includes('Lead import theo lô được đếm vào trạng thái lúc nhập ghi trong mục nhật ký của lô (lô import từ 04-12-2026)'), 'chú thích (04/12/2026): lô import mới đếm theo trạng thái lúc nhập');
   assert.ok(seg.includes('một lead/deal có thể xuất hiện ở nhiều cột'), 'phụ đề nói rõ một lead/deal ở nhiều cột');
   /* Thu hẹp kỳ 30 -> 7: cache phủ -> không nạp lại. Mở rộng 7 -> 90: nạp lại. */
   h.run("setDashPeriod('7')");

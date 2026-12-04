@@ -1798,6 +1798,32 @@ function dashLeadStatusChangesOf(entry) {
   });
   return out;
 }
+/* === Payload trạng thái lúc nhập của mục TỔNG lô import (04/12/2026,
+   Bự chốt Phương án 1: đếm cả lead import theo trạng thái lúc nhập) ===
+   Mục tổng lô import (entityType "lead", action "create", entityId =
+   mã lô, changes = [change __batch batch:true]) mang thêm khoá
+   statusById trên CHÍNH change __batch đó: map { [leadId]: statusKey }
+   — trạng thái lúc nhập của TỪNG lead trong lô (key chuẩn của
+   LEAD_STATUSES, vd "sent_connect"; giá trị là NHÃN hiển thị cũng được
+   nhận qua dashLeadStatusKeyFromAudit để payload vá tay bằng SQL ghi
+   nhãn vẫn đọc được). Trả mảng [{ leadId, toKey }] đã chuẩn hoá;
+   - lô gỡ (mode "remove" / action "delete") -> [] (không phải sự kiện vào trạng thái);
+   - lô cũ KHÔNG có statusById (mọi lô trước 04/12/2026) -> [] (giữ nguyên hành vi cũ, không đổi số);
+   - statusById không phải object / giá trị lạ -> bỏ từng mục lạ, không lỗi. */
+function dashLeadBatchImportStatusesOf(entry) {
+  const out = [];
+  if (!entry || entry.action === "delete") return out;
+  const changes = Array.isArray(entry.changes) ? entry.changes : [];
+  const c = changes.find(x => x && x.batch === true && x.field === "__batch");
+  if (!c || c.mode === "remove") return out;
+  const map = c.statusById;
+  if (!map || typeof map !== "object" || Array.isArray(map)) return out;
+  Object.keys(map).forEach(leadId => {
+    const toKey = dashLeadStatusKeyFromAudit(map[leadId]);
+    if (leadId && toKey) out.push({ leadId: String(leadId), toKey });
+  });
+  return out;
+}
 /* Sự kiện có nằm trong cửa sổ kỳ không — cùng phép so đầu-ngày như
    dashCohort: preset không chặn trên; range chặn cả hai đầu ngày. */
 function dashEventInWindow(at, days, now, range) {
@@ -1918,6 +1944,12 @@ function dashLeadStatusColumns() {
      nhiều lần vẫn đếm 1. Gán BD của ô = byMemberId của sự kiện vào-S
      ĐẦU TIÊN của lead trong kỳ; thiếu -> ownerId hiện tại của lead;
      cả hai không có -> "__none__" ("Không rõ").
+   - Lead IMPORT (04/12/2026, Phương án 1): mục tổng lô import mang
+     statusById (xem dashLeadBatchImportStatusesOf) sinh, cho mỗi lead
+     còn trong tập đầu vào, một sự kiện vào-trạng-thái-lúc-nhập tại
+     at/byMemberId của mục lô — gán BD + dedup (lead,S) + cửa sổ kỳ
+     ĐÚNG như sự kiện cá nhân ở trên (keepFirst chung). Lô cũ không có
+     statusById không sinh sự kiện nào.
    - Cột Deal G: mỗi cặp (deal, G) đếm 1 khi trong kỳ có >= 1 sự kiện
      stage của deal với đích = G (gồm create đặt thẳng vào G). Gán BD
      = byMemberId của sự kiện vào-G đầu tiên trong kỳ; thiếu -> owner
@@ -1960,6 +1992,31 @@ function dashConversionsByStatusInPeriod(leads, deals, events, days, now, range,
   };
   (events || []).forEach((e, seq) => {
     if (!e) return;
+    const type0 = e.entityType || e.entity_type || "";
+    /* Mục TỔNG lô import lead: entityId là MÃ LÔ (không phải id lead)
+       nên phải xử lý TRƯỚC phép kiểm leadById theo entityId ở dưới.
+       Mỗi (leadId -> status lúc nhập) trong statusById tính là một sự
+       kiện "vào trạng thái lúc nhập" tại e.at, gán BD bằng ĐÚNG quy tắc
+       của sự kiện cá nhân: keepFirst lưu byMemberId của mục lô (người
+       import), tầng đếm ở dưới fallback ownerId hiện tại của lead rồi
+       "__none__" — xem dashLeadBatchImportStatusesOf. Lead không còn
+       trong tập leads đầu vào (đã gỡ lô/xoá, hoặc khác mảng đã lọc) bị
+       bỏ qua — NHẤT QUÁN với sự kiện cá nhân: vòng này vốn `return` khi
+       !leadById.has(id) nên sự kiện của lead không còn tồn tại không
+       bao giờ được đếm. Lô cũ không có statusById -> helper trả [] ->
+       không đổi số. */
+    if (type0 !== "deal") {
+      const batchStatuses = dashLeadBatchImportStatusesOf(e);
+      if (batchStatuses.length) {
+        if (!dashEventInWindow(e.at, days, now, range)) return;
+        batchStatuses.forEach(bs => { if (leadById.has(bs.leadId)) keepFirst(firstLead, bs.leadId, bs.toKey, e, seq); });
+        return;
+      }
+      /* Mục lô không mang payload trạng thái (lô cũ / lô công ty / lô
+         gỡ): bỏ qua như trước — entityId là mã lô, không phải lead. */
+      const hasBatchChange = Array.isArray(e.changes) && e.changes.some(c => c && c.batch === true);
+      if (hasBatchChange) return;
+    }
     const rawId = e.entityId !== undefined ? e.entityId : (e.entity_id !== undefined ? e.entity_id : (e.leadId !== undefined ? e.leadId : e.dealId));
     if (rawId === undefined || rawId === null) return;
     const id = String(rawId);
@@ -2225,7 +2282,7 @@ function dashCompare(state, days, now, isOverdueFn, range, line) {
   };
   return ids.map(rowFor).concat([rowFor("__none__")]);
 }
-if (typeof window !== "undefined") { window.SavaDash = { DASH_COLORS, dashParseDate, dashPct, dashCountNew, dashCohort, dashRangeWindow, dashTrend, dashTrendLabelIndices, dashLeadFunnel, dashLeadStatusKeyFromAudit, dashLeadStatusChangesOf, dashDealStageKeyFromAudit, dashDealStageChangesOf, dashDealStageColumns, dashLeadStatusColumns, dashEventInWindow, dashLeadConversionsInPeriod, dashConversionsByStatusInPeriod, dashWinRate, dashDealStages, dashScopeOwners, dashScopeFilter, dashTaskInLine, dashFilterByLine, dashConversions, dashCompare, dashIsOverdueFallback, }; }
+if (typeof window !== "undefined") { window.SavaDash = { DASH_COLORS, dashParseDate, dashPct, dashCountNew, dashCohort, dashRangeWindow, dashTrend, dashTrendLabelIndices, dashLeadFunnel, dashLeadStatusKeyFromAudit, dashLeadStatusChangesOf, dashLeadBatchImportStatusesOf, dashDealStageKeyFromAudit, dashDealStageChangesOf, dashDealStageColumns, dashLeadStatusColumns, dashEventInWindow, dashLeadConversionsInPeriod, dashConversionsByStatusInPeriod, dashWinRate, dashDealStages, dashScopeOwners, dashScopeFilter, dashTaskInLine, dashFilterByLine, dashConversions, dashCompare, dashIsOverdueFallback, }; }
 function toast(msg) {
   const t = document.getElementById("toast");
   if (!t) return;

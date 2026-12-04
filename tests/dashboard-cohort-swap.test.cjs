@@ -245,5 +245,5 @@ test('tĩnh hạng mục 4+5: nhãn mới, đoạn Phạm vi (a)-(e) không còn
   ]) assert.ok(html.includes(frag), 'đoạn Phạm vi số liệu thiếu ý: ' + frag);
   assert.equal((html.match(/ex-legacy-note/g) || []).length, 1, 'đúng 1 dòng chú thích trong khu legacy');
   assert.ok(html.includes('Chú thích: Khu legacy này không áp Kỳ × Người của Dashboard — các số dưới đây không đổi theo Kỳ × Người đã chọn ở trên, nhưng CÓ theo Mảng ở tab mảng đầu trang (bộ chọn mảng chung duy nhất của cả app).'), 'nguyên văn chú thích legacy sau đợt gom 15/11/2026');
-  assert.ok(html.includes('Lead/deal được đưa vào trạng thái bằng thao tác không qua app (nhập theo lô) không có sự kiện chuyển trạng thái thì không được đếm'), 'chú thích khối Chuyển đổi trong kỳ: lead/deal nhập lô không có sự kiện thì không đếm (ý nhập lô nay nằm ở khối chuyển đổi, không còn ở phễu)');
+  assert.ok(html.includes('Lead import theo lô được đếm vào trạng thái lúc nhập ghi trong mục nhật ký của lô (lô import từ 04-12-2026); lô cũ không ghi trạng thái lúc nhập và lead/deal được đưa vào trạng thái bằng thao tác không qua app không có sự kiện chuyển trạng thái thì không được đếm'), 'chú thích khối Chuyển đổi trong kỳ (sửa có chủ đích 04/12/2026): lô import MỚI có statusById thì đếm theo trạng thái lúc nhập; lô cũ/thao tác ngoài app không có sự kiện thì không đếm');
 });

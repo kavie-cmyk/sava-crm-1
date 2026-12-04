@@ -601,6 +601,9 @@ function crmActivityOwnerForced() {
      byMemberId/at như mục lẻ.
    - changes của mục tổng là mảng 1 phần tử mang cờ batch:true +
      importBatch (marker) + count + ids (đủ danh sách id của lô) — với
+     IMPORT LEAD còn có statusById: map id -> status key lúc nhập của
+     từng lead (04/12/2026, để báo cáo "Chuyển đổi trong kỳ" đếm lead
+     import; xem dashLeadBatchImportStatusesOf ở shared.js) — với
      GỠ LÔ còn có records: TOÀN BỘ object gốc của mọi bản ghi đã xoá
      (chụp trước khi xoá, nguyên field — khôi phục lại được y hệt, mức
      đầy đủ ngang/hơn mục delete lẻ vốn chỉ lưu diff dạng chữ).
@@ -618,19 +621,51 @@ function collapseBatchAuditEntries(entries, ctx) {
     ? { action: "delete", idsByType: ctx.deleteIds || {}, recordsByType: ctx.deleteRecords || {} }
     : { action: "create", idsByType: ctx.createIds || {}, recordsByType: {} };
   const out = [];
-  const groups = new Map(); /* entityType -> {ids:[], first} */
+  const groups = new Map(); /* entityType -> {ids:[], first, statusById:{}} */
+  /* Nguồn trạng thái lúc nhập cho lead (04/12/2026): ctx.leadStatusById
+     do impApply truyền tường minh (Map hoặc object id -> status key);
+     thiếu thì suy từ CHÍNH mục lẻ sắp bị gộp: change status của mục
+     create mang to = NHÃN trạng thái, đổi ngược nhãn -> key qua
+     LEAD_STATUSES (key đã là key thì nhận thẳng). */
+  const ctxStatusOf = id => {
+    const m = ctx.leadStatusById || ctx.statusById || null;
+    if (!m) return null;
+    const v = typeof m.get === "function" ? m.get(id) : m[id];
+    return v ? String(v) : null;
+  };
+  const statusFromEntry = e => {
+    const c = (Array.isArray(e.changes) ? e.changes : []).find(x => x && x.field === "status");
+    if (!c || !c.to) return null;
+    const raw = String(c.to).trim();
+    if (typeof LEAD_STATUSES !== "undefined") {
+      const byKey = LEAD_STATUSES.find(s => s.key === raw); if (byKey) return byKey.key;
+      const byLabel = LEAD_STATUSES.find(s => s.label === raw); if (byLabel) return byLabel.key;
+    }
+    return raw;
+  };
   entries.forEach(e => {
     const ids = e && wanted.idsByType[e.entityType];
     const hit = !!(e && e.action === wanted.action && ids && typeof ids.has === "function" && ids.has(String(e.entityId)));
     if (!hit) { out.push(e); return; }
-    if (!groups.has(e.entityType)) groups.set(e.entityType, { ids: [], first: e });
-    groups.get(e.entityType).ids.push(String(e.entityId));
+    if (!groups.has(e.entityType)) groups.set(e.entityType, { ids: [], first: e, statusById: {} });
+    const g = groups.get(e.entityType);
+    g.ids.push(String(e.entityId));
+    if (ctx.mode !== "remove" && e.entityType === "lead") {
+      const st = ctxStatusOf(String(e.entityId)) || statusFromEntry(e);
+      if (st) g.statusById[String(e.entityId)] = st;
+    }
   });
   if (!groups.size) return entries;
   groups.forEach((g, type) => {
     const recById = new Map();
     (Array.isArray(wanted.recordsByType[type]) ? wanted.recordsByType[type] : []).forEach(r => { if (r && r.id !== undefined && r.id !== null) recById.set(String(r.id), r); });
     const change = { field: "__batch", label: ctx.mode === "remove" ? "Gỡ lô" : "Lô import", batch: true, mode: ctx.mode, importBatch: String(ctx.marker), batchMarker: String(ctx.marker), count: g.ids.length, ids: g.ids.slice(), from: "", to: (ctx.mode === "remove" ? "Gỡ lô “" : "Lô “") + String(ctx.marker) + "” — " + g.ids.length + " bản ghi" };
+    /* Import lead: trạng thái lúc nhập của TỪNG lead (map id -> status
+       key) để khối "Chuyển đổi trong kỳ" đếm đúng trạng thái (Phương án
+       1, 04/12/2026 — xem dashLeadBatchImportStatusesOf ở shared.js).
+       Chỉ gắn khi có ít nhất 1 trạng thái đọc được; công ty/gỡ lô không
+       gắn khoá này. Mọi khoá cũ giữ nguyên từng chữ. */
+    if (ctx.mode !== "remove" && type === "lead" && Object.keys(g.statusById).length) change.statusById = g.statusById;
     /* Gỡ lô: payload khôi phục đầy đủ theo ĐÚNG thứ tự ids của lô. */
     if (ctx.mode === "remove") change.records = g.ids.map(id => recById.get(id)).filter(Boolean);
     out.push({ entityType: type, entityId: String(ctx.marker), at: g.first.at, byMemberId: g.first.byMemberId || "", action: wanted.action, changes: [change] });
@@ -2192,7 +2227,7 @@ function dashboardConversionChartsHTML(conv) {
 }
 function dashboardConversionHTML(ctx) {
   const heading = dashboardHeading('Chuyển đổi trong kỳ', 'Số lead/deal được đưa vào từng trạng thái trong kỳ theo BD · chỉ đếm số lượng, không tính tỉ lệ · một lead/deal có thể xuất hiện ở nhiều cột trạng thái · kèm biểu đồ cột theo BD và donut trước/sau chuyển đổi ngay dưới đây', 'check');
-  const note = `<p class="ex-footnote">Nguồn: nhật ký hệ thống. Nhật ký hệ thống đầy đủ từ 31-10-2026 nên kỳ chứa thời gian trước mốc này sẽ thiếu phần đầu. Lead/deal được đưa vào trạng thái bằng thao tác không qua app (nhập theo lô) không có sự kiện chuyển trạng thái thì không được đếm. Mỗi cặp lead–trạng thái và deal–stage chỉ đếm 1 lần trong kỳ, gán cho BD thực hiện lần đầu đưa vào trạng thái đó trong kỳ; sự kiện thiếu người thực hiện thì gán theo người phụ trách hiện tại của lead/deal, cả hai đều không có thì vào dòng “Không rõ”. Một lead có thể xuất hiện ở nhiều cột trạng thái, một deal có thể xuất hiện ở nhiều cột stage. Hai nhóm cột đếm hai đối tượng khác nhau: nhóm Lead đếm lead, nhóm Sau chuyển đổi (Deal) đếm deal. Cột Deal là hợp các stage của cả bốn mảng: stage chỉ có ở một số mảng thì deal thuộc mảng khác không vào được cột đó. Bấm ô Lead mở đúng tập lead đã đếm của ô; bấm ô Deal mở Pipeline của mảng tương ứng (view Deal chưa có lọc theo tập ID nên đó là đích gần đúng, không phải đúng tập deal của ô).</p>`;
+  const note = `<p class="ex-footnote">Nguồn: nhật ký hệ thống. Nhật ký hệ thống đầy đủ từ 31-10-2026 nên kỳ chứa thời gian trước mốc này sẽ thiếu phần đầu. Lead import theo lô được đếm vào trạng thái lúc nhập ghi trong mục nhật ký của lô (lô import từ 04-12-2026); lô cũ không ghi trạng thái lúc nhập và lead/deal được đưa vào trạng thái bằng thao tác không qua app không có sự kiện chuyển trạng thái thì không được đếm. Mỗi cặp lead–trạng thái và deal–stage chỉ đếm 1 lần trong kỳ, gán cho BD thực hiện lần đầu đưa vào trạng thái đó trong kỳ; sự kiện thiếu người thực hiện thì gán theo người phụ trách hiện tại của lead/deal, cả hai đều không có thì vào dòng “Không rõ”. Một lead có thể xuất hiện ở nhiều cột trạng thái, một deal có thể xuất hiện ở nhiều cột stage. Hai nhóm cột đếm hai đối tượng khác nhau: nhóm Lead đếm lead, nhóm Sau chuyển đổi (Deal) đếm deal. Cột Deal là hợp các stage của cả bốn mảng: stage chỉ có ở một số mảng thì deal thuộc mảng khác không vào được cột đó. Bấm ô Lead mở đúng tập lead đã đếm của ô; bấm ô Deal mở Pipeline của mảng tương ứng (view Deal chưa có lọc theo tập ID nên đó là đích gần đúng, không phải đúng tập deal của ô).</p>`;
   if (!ctx || ctx.conversionState !== 'loaded' || !ctx.conversion) {
     if (ctx && ctx.conversionState === 'error') {
       const errTxt = (typeof conversionAudit !== 'undefined' && conversionAudit.err) ? ` (${esc(conversionAudit.err)})` : '';
@@ -4462,6 +4497,7 @@ async function impApply() {
   let done = 0;
   const compIdByKey = new Map();
   const createdCompanyIds = [], createdLeadIds = [];
+  const createdLeadStatusById = {}; /* id -> status key lúc nhập (payload statusById của mục tổng lô) */
   for (const draft of plan.companiesToCreate) {
     const id = nextId("c");
     compIdByKey.set(draft.key, id);
@@ -4479,6 +4515,7 @@ async function impApply() {
   for (const draft of plan.leadsToCreate) {
     const id = nextId("l");
     createdLeadIds.push(id);
+    if (draft.status) createdLeadStatusById[id] = draft.status;
     /* Lô gắn sự kiện: lead của lô mang nguồn "Sự kiện" như lead tạo tay
        từ drawer sự kiện (draft.source do planner đặt theo plan.eventId;
        plan cũ/khác không có field này thì suy từ chính plan.eventId). */
@@ -4509,7 +4546,7 @@ async function impApply() {
   /* Audit gộp theo lô: đặt context ngay trước save() duy nhất của luồng
      nạp — stampCrmAndAudit gộp create của đúng các id vừa tạo thành 1
      mục tổng company/create + 1 mục tổng lead/create (entityId = mã lô). */
-  crmBatchAuditCtx = { mode: "import", marker: plan.batch, createIds: { company: new Set(createdCompanyIds.map(String)), lead: new Set(createdLeadIds.map(String)) }, deleteIds: { company: new Set(), lead: new Set() }, deleteRecords: { company: [], lead: [] } };
+  crmBatchAuditCtx = { mode: "import", marker: plan.batch, createIds: { company: new Set(createdCompanyIds.map(String)), lead: new Set(createdLeadIds.map(String)) }, deleteIds: { company: new Set(), lead: new Set() }, deleteRecords: { company: [], lead: [] }, leadStatusById: createdLeadStatusById };
   save();
   crmBatchAuditCtx = null;
   impResult = { batch: plan.batch, ...plan.stats, eventName: appliedEventName };

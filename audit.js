@@ -107,8 +107,11 @@
   }
   /* === Mục TỔNG của lô (Import/Gỡ lô, gộp audit 05/11/2026) ===
      Dòng tổng mang entityId = mã lô và changes là mảng 1 phần tử có cờ
-     batch:true + importBatch + count + ids (+ records đầy đủ khi là
-     dòng delete của gỡ lô — payload khôi phục, KHÔNG render ra đây).
+     batch:true + importBatch + count + ids (+ statusById: map id ->
+     status key lúc nhập khi là dòng create của lô import lead từ
+     04/12/2026 — payload cho báo cáo chuyển đổi, KHÔNG render ra đây;
+     + records đầy đủ khi là dòng delete của gỡ lô — payload khôi
+     phục, KHÔNG render ra đây).
      Nhận diện + trích thông tin lô dùng chung cho entryHTML ở dưới và
      tiêu đề dòng ở Lịch sử tổng (index.html tự đọc cùng cấu trúc). */
   const BATCH_TYPE_LABELS = { deal: 'Deal', company: 'Công ty', lead: 'Lead', game: 'Game', task: 'Việc', member: 'Thành viên', activity: 'Hoạt động', event: 'Sự kiện', request: 'Yêu cầu đánh giá' };
@@ -119,7 +122,7 @@
   function batchInfo(row) {
     const c = batchChangeOf(row);
     if (!c) return null;
-    return { marker: String(c.importBatch || c.batchMarker || (row && row.entityId) || ''), count: (typeof c.count === 'number' ? c.count : (Array.isArray(c.ids) ? c.ids.length : 0)), ids: Array.isArray(c.ids) ? c.ids.slice() : [], mode: c.mode || (row && row.action === 'delete' ? 'remove' : 'import') };
+    return { marker: String(c.importBatch || c.batchMarker || (row && row.entityId) || ''), count: (typeof c.count === 'number' ? c.count : (Array.isArray(c.ids) ? c.ids.length : 0)), ids: Array.isArray(c.ids) ? c.ids.slice() : [], mode: c.mode || (row && row.action === 'delete' ? 'remove' : 'import'), statusById: (c.statusById && typeof c.statusById === 'object' && !Array.isArray(c.statusById)) ? { ...c.statusById } : null };
   }
   /* 1 mục lịch sử: ai, lúc nào, hành động + từng thay đổi "nhãn: cũ → mới".
      KHÔNG có bất kỳ nút sửa/xoá nào trong mục lịch sử. */
